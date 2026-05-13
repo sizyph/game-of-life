@@ -1,8 +1,12 @@
 # Conway's Game of Life
 
-An interactive Python/Tkinter implementation of [Conway's Game of Life](https://en.wikipedia.org/wiki/Conway%27s_Game_of_Life).
+An interactive implementation of [Conway's Game of Life](https://en.wikipedia.org/wiki/Conway%27s_Game_of_Life), available as both a Python/Tkinter desktop app and a browser version.
 
-## Run
+## Try it online
+
+**[sizyph.github.io/game-of-life](https://sizyph.github.io/game-of-life/)** — runs entirely in your browser, no install needed.
+
+## Run locally (Python)
 
 ```bash
 python3 game_of_life.py
