@@ -16,12 +16,17 @@ Requires Python 3 with `tkinter`. On macOS, the Homebrew Python builds often shi
 
 ## Features
 
-- Adjustable **grid size** (10–80)
-- Adjustable **speed** (20–1000 ms per generation)
+- Adjustable **grid size** and **speed**
 - **Click / drag** to paint live cells
-- **Start / Stop / Initialize** controls
-- **Random** fill
+- **Start / Stop / Initialize / Random** controls
 - **Pattern library** — Glider, Blinker, Toad, Beacon, Pulsar, LWSS, R-pentomino, Acorn, Gosper glider gun
+
+The browser version additionally has:
+
+- **Age-based coloring** — newborn cells glow bright cyan-green, then warm through yellow → orange → red as they survive. Dead cells leave a fading olive trail. Patterns look like fireworks instead of static blocks.
+- **Population & generation counters**
+- **Share link** — encodes your current grid into a URL hash so any configuration becomes a shareable link
+- **RLE import / export** — paste any pattern from [conwaylife.com/patterns](https://conwaylife.com/patterns/) (or any Life database) using the standard RLE format, and export your own creations the same way
 
 ## Rules
 

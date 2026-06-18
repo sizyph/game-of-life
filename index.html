@@ -48,9 +48,10 @@
     font-size: 14px;
   }
   #generation { color: #00ff88; font-weight: bold; font-size: 16px; font-variant-numeric: tabular-nums; }
+  #population { color: #ffaa44; font-weight: bold; font-size: 14px; font-variant-numeric: tabular-nums; }
   canvas {
     display: block;
-    background: #1a1a1a;
+    background: #0d0d0d;
     border: 1px solid #444;
     margin: 8px auto 0;
     cursor: crosshair;
@@ -59,6 +60,53 @@
   .credits { text-align: center; font-size: 13px; color: #aaa; margin-top: 20px; line-height: 1.6; }
   .credits a { color: #00ff88; text-decoration: none; }
   .credits a:hover { text-decoration: underline; }
+
+  dialog {
+    background: #2b2b2b;
+    color: white;
+    border: 1px solid #555;
+    border-radius: 8px;
+    padding: 20px;
+    min-width: 420px;
+    max-width: 90vw;
+  }
+  dialog::backdrop { background: rgba(0,0,0,0.6); }
+  dialog h3 { margin: 0 0 8px; }
+  dialog textarea {
+    width: 100%;
+    height: 200px;
+    background: #1a1a1a;
+    color: #d8d8d8;
+    border: 1px solid #444;
+    border-radius: 4px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    padding: 8px;
+    margin: 8px 0;
+    resize: vertical;
+  }
+  dialog .dialog-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog .hint { font-size: 12px; color: #aaa; margin-bottom: 4px; }
+  dialog .hint a { color: #00ff88; }
+
+  .toast {
+    position: fixed;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: #00ff88;
+    color: black;
+    padding: 10px 22px;
+    border-radius: 4px;
+    font-weight: bold;
+    font-size: 14px;
+    opacity: 0;
+    transition: opacity 0.25s, transform 0.25s;
+    pointer-events: none;
+    z-index: 100;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 </style>
 </head>
 <body>
@@ -68,7 +116,7 @@
   <div class="controls">
     <div class="row">
       <label for="size">Grid:</label>
-      <input type="range" id="size" min="10" max="80" value="30">
+      <input type="range" id="size" min="10" max="100" value="30">
       <span class="num" id="sizeVal">30</span>
     </div>
     <div class="row">
@@ -80,7 +128,6 @@
     <button id="stop">Stop</button>
     <button id="init">Initialize</button>
     <button id="random">Random</button>
-    <span id="generation">Generation: 0</span>
   </div>
 
   <div class="controls">
@@ -99,16 +146,35 @@
       </select>
     </div>
     <button id="placeBtn">Place pattern</button>
+    <button id="shareBtn">Share link</button>
+    <button id="importBtn">Import RLE</button>
+    <button id="copyBtn">Copy RLE</button>
+    <span id="generation">Gen: 0</span>
+    <span id="population">Pop: 0</span>
   </div>
 
   <canvas id="canvas"></canvas>
 
   <p class="credits">
-    Click or drag to paint. Source: <a href="https://github.com/sizyph/game-of-life">github.com/sizyph/game-of-life</a><br>
+    Click or drag to paint. New cells glow bright; survivors warm from green to red with age. Source: <a href="https://github.com/sizyph/game-of-life">github.com/sizyph/game-of-life</a><br>
     Life is Turing-complete — see the <a href="https://www.conwaylife.com/wiki/OTCA_metapixel">OTCA metapixel</a> (Life inside Life)
     and <a href="https://golly.sourceforge.io/">Golly</a> (a hashlife simulator that can actually run it).
   </p>
 </div>
+
+<dialog id="importDialog">
+  <h3>Import RLE pattern</h3>
+  <div class="hint">
+    Paste RLE from <a href="https://conwaylife.com/patterns/" target="_blank" rel="noopener">conwaylife.com/patterns</a> or any Life database. Comment lines (<code>#…</code>) are ignored.
+  </div>
+  <textarea id="rleInput" placeholder="x = 3, y = 3, rule = B3/S23&#10;bob$2bo$3o!"></textarea>
+  <div class="dialog-buttons">
+    <button id="cancelImport">Cancel</button>
+    <button id="confirmImport">Import</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
 
 <script>
 const PATTERNS = {
@@ -123,6 +189,10 @@ const PATTERNS = {
   "Gosper glider gun": [[0,24],[1,22],[1,24],[2,12],[2,13],[2,20],[2,21],[2,34],[2,35],[3,11],[3,15],[3,20],[3,21],[3,34],[3,35],[4,0],[4,1],[4,10],[4,16],[4,20],[4,21],[5,0],[5,1],[5,10],[5,14],[5,16],[5,17],[5,22],[5,24],[6,10],[6,16],[6,24],[7,11],[7,15],[8,12],[8,13]]
 };
 
+const MAX_SIZE = 100;
+const DECAY_MAX = 8;
+const AGE_PEAK = 30;
+
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 const sizeSlider = document.getElementById('size');
@@ -130,10 +200,13 @@ const sizeVal = document.getElementById('sizeVal');
 const speedSlider = document.getElementById('speed');
 const speedVal = document.getElementById('speedVal');
 const genLabel = document.getElementById('generation');
+const popLabel = document.getElementById('population');
+const toastEl = document.getElementById('toast');
+const importDialog = document.getElementById('importDialog');
 
 let gridSize = 30;
 let cellSize = 20;
-let grid, nextGrid;
+let grid, nextGrid, decay;
 let running = false;
 let generation = 0;
 let lastStepTime = 0;
@@ -144,7 +217,7 @@ function idx(r, c) { return r * gridSize + c; }
 
 function adjustCellSize() {
   const maxCanvas = 700;
-  cellSize = Math.max(6, Math.min(25, Math.floor(maxCanvas / gridSize)));
+  cellSize = Math.max(5, Math.min(25, Math.floor(maxCanvas / gridSize)));
 }
 
 function resizeCanvas() {
@@ -154,18 +227,41 @@ function resizeCanvas() {
   canvas.height = s;
 }
 
+function colorForAge(age) {
+  const a = Math.min(age, AGE_PEAK) / AGE_PEAK;
+  const hue = 165 - a * 165;
+  const light = 58 - a * 8;
+  return `hsl(${hue.toFixed(0)}, 95%, ${light.toFixed(0)}%)`;
+}
+
+function colorForDecay(d) {
+  const f = d / DECAY_MAX;
+  const base = 13;
+  const r = Math.round(base + (40 - base) * f);
+  const g = Math.round(base + (130 - base) * f);
+  const b = Math.round(base + (90 - base) * f);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 function draw() {
-  ctx.fillStyle = '#1a1a1a';
+  ctx.fillStyle = '#0d0d0d';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = '#00ff88';
+  let pop = 0;
   for (let r = 0; r < gridSize; r++) {
     for (let c = 0; c < gridSize; c++) {
-      if (grid[idx(r, c)]) {
+      const i = idx(r, c);
+      const age = grid[i];
+      if (age > 0) {
+        ctx.fillStyle = colorForAge(age);
+        ctx.fillRect(c * cellSize, r * cellSize, cellSize - 1, cellSize - 1);
+        pop++;
+      } else if (decay[i] > 0) {
+        ctx.fillStyle = colorForDecay(decay[i]);
         ctx.fillRect(c * cellSize, r * cellSize, cellSize - 1, cellSize - 1);
       }
     }
   }
-  ctx.strokeStyle = '#333';
+  ctx.strokeStyle = '#222';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 0; i <= gridSize; i++) {
@@ -175,6 +271,7 @@ function draw() {
     ctx.lineTo(canvas.width, i * cellSize + 0.5);
   }
   ctx.stroke();
+  popLabel.textContent = `Pop: ${pop}`;
 }
 
 function step() {
@@ -186,17 +283,34 @@ function step() {
           if (dr === 0 && dc === 0) continue;
           const nr = r + dr, nc = c + dc;
           if (nr >= 0 && nr < gridSize && nc >= 0 && nc < gridSize) {
-            n += grid[idx(nr, nc)];
+            if (grid[idx(nr, nc)] > 0) n++;
           }
         }
       }
-      const alive = grid[idx(r, c)];
-      nextGrid[idx(r, c)] = alive ? (n === 2 || n === 3 ? 1 : 0) : (n === 3 ? 1 : 0);
+      const age = grid[idx(r, c)];
+      const alive = age > 0;
+      const survives = alive ? (n === 2 || n === 3) : (n === 3);
+      if (survives) {
+        nextGrid[idx(r, c)] = alive ? Math.min(age + 1, 255) : 1;
+      } else {
+        nextGrid[idx(r, c)] = 0;
+      }
+    }
+  }
+  for (let i = 0; i < grid.length; i++) {
+    const wasAlive = grid[i] > 0;
+    const stillAlive = nextGrid[i] > 0;
+    if (wasAlive && !stillAlive) {
+      decay[i] = DECAY_MAX;
+    } else if (stillAlive) {
+      decay[i] = 0;
+    } else if (decay[i] > 0) {
+      decay[i]--;
     }
   }
   [grid, nextGrid] = [nextGrid, grid];
   generation++;
-  genLabel.textContent = `Generation: ${generation}`;
+  genLabel.textContent = `Gen: ${generation}`;
 }
 
 function loop(t) {
@@ -225,6 +339,7 @@ canvas.addEventListener('mousedown', e => {
   if (r < 0 || r >= gridSize || c < 0 || c >= gridSize) return;
   paintValue = grid[idx(r, c)] ? 0 : 1;
   grid[idx(r, c)] = paintValue;
+  if (paintValue === 0) decay[idx(r, c)] = 0;
   painting = true;
   draw();
 });
@@ -233,9 +348,15 @@ canvas.addEventListener('mousemove', e => {
   const { r, c } = cellFromEvent(e);
   if (r < 0 || r >= gridSize || c < 0 || c >= gridSize) return;
   grid[idx(r, c)] = paintValue;
+  if (paintValue === 0) decay[idx(r, c)] = 0;
   draw();
 });
 window.addEventListener('mouseup', () => { painting = false; });
+
+function resetCounters() {
+  generation = 0;
+  genLabel.textContent = 'Gen: 0';
+}
 
 document.getElementById('start').onclick = () => {
   if (!running) {
@@ -249,17 +370,47 @@ document.getElementById('init').onclick = () => {
   running = false;
   grid = makeGrid(gridSize);
   nextGrid = makeGrid(gridSize);
-  generation = 0;
-  genLabel.textContent = 'Generation: 0';
+  decay = makeGrid(gridSize);
+  resetCounters();
   draw();
 };
 document.getElementById('random').onclick = () => {
   if (running) return;
-  for (let i = 0; i < grid.length; i++) grid[i] = Math.random() < 0.25 ? 1 : 0;
-  generation = 0;
-  genLabel.textContent = 'Generation: 0';
+  for (let i = 0; i < grid.length; i++) {
+    grid[i] = Math.random() < 0.25 ? 1 : 0;
+    decay[i] = 0;
+  }
+  resetCounters();
   draw();
 };
+
+function placePatternCells(cells, rows, cols) {
+  const needed = Math.max(rows, cols) + 4;
+  if (needed > gridSize) {
+    gridSize = Math.min(MAX_SIZE, needed);
+    sizeSlider.value = Math.min(gridSize, parseInt(sizeSlider.max, 10));
+    sizeVal.textContent = gridSize;
+    resizeCanvas();
+  }
+  grid = makeGrid(gridSize);
+  nextGrid = makeGrid(gridSize);
+  decay = makeGrid(gridSize);
+  const rOff = Math.floor((gridSize - rows) / 2);
+  const cOff = Math.floor((gridSize - cols) / 2);
+  let clipped = false;
+  for (const [r, c] of cells) {
+    const rr = r + rOff, cc = c + cOff;
+    if (rr >= 0 && rr < gridSize && cc >= 0 && cc < gridSize) {
+      grid[idx(rr, cc)] = 1;
+    } else {
+      clipped = true;
+    }
+  }
+  resetCounters();
+  draw();
+  if (clipped) showToast(`Pattern larger than ${MAX_SIZE}×${MAX_SIZE} — edges clipped`);
+}
+
 document.getElementById('placeBtn').onclick = () => {
   if (running) return;
   const name = document.getElementById('pattern').value;
@@ -267,35 +418,17 @@ document.getElementById('placeBtn').onclick = () => {
   if (!pat) return;
   let maxR = 0, maxC = 0;
   for (const [r, c] of pat) { if (r > maxR) maxR = r; if (c > maxC) maxC = c; }
-  const rows = maxR + 1, cols = maxC + 1;
-  const needed = Math.max(rows, cols) + 4;
-  if (needed > gridSize) {
-    gridSize = Math.min(80, needed);
-    sizeSlider.value = gridSize;
-    sizeVal.textContent = gridSize;
-    resizeCanvas();
-  }
-  grid = makeGrid(gridSize);
-  nextGrid = makeGrid(gridSize);
-  const rOff = Math.floor((gridSize - rows) / 2);
-  const cOff = Math.floor((gridSize - cols) / 2);
-  for (const [r, c] of pat) {
-    const rr = r + rOff, cc = c + cOff;
-    if (rr >= 0 && rr < gridSize && cc >= 0 && cc < gridSize) grid[idx(rr, cc)] = 1;
-  }
-  generation = 0;
-  genLabel.textContent = 'Generation: 0';
-  draw();
+  placePatternCells(pat, maxR + 1, maxC + 1);
 };
 
 sizeSlider.addEventListener('input', e => {
-  if (running) { sizeSlider.value = gridSize; return; }
+  if (running) { sizeSlider.value = Math.min(gridSize, parseInt(sizeSlider.max, 10)); return; }
   gridSize = parseInt(e.target.value, 10);
   sizeVal.textContent = gridSize;
   grid = makeGrid(gridSize);
   nextGrid = makeGrid(gridSize);
-  generation = 0;
-  genLabel.textContent = 'Generation: 0';
+  decay = makeGrid(gridSize);
+  resetCounters();
   resizeCanvas();
   draw();
 });
@@ -304,10 +437,174 @@ speedSlider.addEventListener('input', e => {
   speedVal.textContent = speedMs;
 });
 
+// ---- RLE encode/decode ----
+
+function gridToRLE() {
+  let minR = gridSize, maxR = -1, minC = gridSize, maxC = -1;
+  for (let r = 0; r < gridSize; r++) {
+    for (let c = 0; c < gridSize; c++) {
+      if (grid[idx(r, c)]) {
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+        if (c < minC) minC = c;
+        if (c > maxC) maxC = c;
+      }
+    }
+  }
+  if (maxR < 0) return 'x = 0, y = 0, rule = B3/S23\n!';
+  const w = maxC - minC + 1;
+  const h = maxR - minR + 1;
+  const rows = [];
+  for (let r = minR; r <= maxR; r++) {
+    let row = '';
+    let lastChar = null;
+    let runLen = 0;
+    const flush = () => {
+      if (runLen === 0 || lastChar === null) return;
+      row += (runLen > 1 ? runLen : '') + lastChar;
+    };
+    for (let c = minC; c <= maxC; c++) {
+      const ch = grid[idx(r, c)] ? 'o' : 'b';
+      if (ch === lastChar) {
+        runLen++;
+      } else {
+        if (lastChar !== null && !(lastChar === 'b' && c > maxC)) flush();
+        lastChar = ch;
+        runLen = 1;
+      }
+    }
+    if (lastChar === 'o') flush();
+    rows.push(row);
+  }
+  let body = rows.join('$').replace(/\${2,}/g, m => m.length + '$');
+  return `x = ${w}, y = ${h}, rule = B3/S23\n${body}!`;
+}
+
+function parseRLE(text) {
+  const lines = text.split(/\r?\n/);
+  let w = 0, h = 0;
+  let dataLines = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (t === '' || t.startsWith('#')) continue;
+    const headerMatch = t.match(/x\s*=\s*(\d+)\s*,\s*y\s*=\s*(\d+)/i);
+    if (headerMatch) {
+      w = parseInt(headerMatch[1], 10);
+      h = parseInt(headerMatch[2], 10);
+      continue;
+    }
+    dataLines.push(t);
+  }
+  const data = dataLines.join('').replace(/\s+/g, '');
+  const cells = [];
+  let r = 0, c = 0;
+  let runLen = '';
+  let actualW = w, actualH = h;
+  for (let i = 0; i < data.length; i++) {
+    const ch = data[i];
+    if (ch >= '0' && ch <= '9') {
+      runLen += ch;
+    } else if (ch === '!') {
+      break;
+    } else {
+      const n = runLen === '' ? 1 : parseInt(runLen, 10);
+      if (ch === 'b') {
+        c += n;
+      } else if (ch === 'o') {
+        for (let k = 0; k < n; k++) cells.push([r, c++]);
+      } else if (ch === '$') {
+        r += n;
+        c = 0;
+      }
+      if (c > actualW) actualW = c;
+      if (r + 1 > actualH) actualH = r + 1;
+      runLen = '';
+    }
+  }
+  return { width: Math.max(w, actualW), height: Math.max(h, actualH), cells };
+}
+
+function showToast(msg, ms = 2200) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+
+function copyToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text);
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+  return Promise.resolve();
+}
+
+document.getElementById('shareBtn').onclick = () => {
+  const rle = gridToRLE();
+  const params = new URLSearchParams();
+  params.set('s', gridSize.toString());
+  params.set('p', rle);
+  const url = `${location.origin}${location.pathname}#${params.toString()}`;
+  history.replaceState(null, '', url);
+  copyToClipboard(url).then(() => showToast('Share link copied to clipboard'));
+};
+
+document.getElementById('copyBtn').onclick = () => {
+  const rle = gridToRLE();
+  copyToClipboard(rle).then(() => showToast('RLE copied to clipboard'));
+};
+
+document.getElementById('importBtn').onclick = () => {
+  document.getElementById('rleInput').value = '';
+  importDialog.showModal();
+};
+document.getElementById('cancelImport').onclick = () => importDialog.close();
+document.getElementById('confirmImport').onclick = () => {
+  const text = document.getElementById('rleInput').value;
+  if (!text.trim()) { importDialog.close(); return; }
+  try {
+    const { width, height, cells } = parseRLE(text);
+    if (!cells.length) { showToast('No cells found in RLE'); return; }
+    placePatternCells(cells, height || 1, width || 1);
+    importDialog.close();
+    showToast(`Imported ${cells.length} cells`);
+  } catch (e) {
+    showToast('Failed to parse RLE: ' + e.message, 3500);
+  }
+};
+
+function loadFromHash() {
+  if (!location.hash) return;
+  try {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const s = parseInt(params.get('s') || '', 10);
+    if (!isNaN(s) && s >= 10 && s <= MAX_SIZE) {
+      gridSize = s;
+      sizeSlider.value = Math.min(s, parseInt(sizeSlider.max, 10));
+      sizeVal.textContent = s;
+      resizeCanvas();
+    }
+    const p = params.get('p');
+    if (p) {
+      const { width, height, cells } = parseRLE(p);
+      if (cells.length) placePatternCells(cells, height || 1, width || 1);
+    }
+  } catch (e) {
+    console.warn('Failed to load from hash:', e);
+  }
+}
+
 grid = makeGrid(gridSize);
 nextGrid = makeGrid(gridSize);
+decay = makeGrid(gridSize);
 resizeCanvas();
 draw();
+loadFromHash();
 </script>
 </body>
 </html>
