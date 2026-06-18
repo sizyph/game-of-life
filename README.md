@@ -24,8 +24,12 @@ Requires Python 3 with `tkinter`. On macOS, the Homebrew Python builds often shi
 The browser version additionally has:
 
 - **Age-based coloring** — newborn cells glow bright cyan-green, then warm through yellow → orange → red as they survive. Dead cells leave a fading olive trail. Patterns look like fireworks instead of static blocks.
-- **Population & generation counters**
-- **Share link** — encodes your current grid into a URL hash so any configuration becomes a shareable link
+- **Population & generation counters** plus a **population-over-time chart** below the grid
+- **Auto-stop on cycle detection** — when the grid settles into a still life, oscillator, or extinction, the simulation stops and tells you the period
+- **Alternative rule sets** — HighLife (B36/S23), Day & Night, Seeds, Maze, Replicator, Diamoeba, 2×2
+- **Toroidal wrap** — toggle to make the edges connect, so gliders never hit a wall
+- **Single-step** button and keyboard shortcuts: <kbd>Space</kbd> start/stop, <kbd>.</kbd> step, <kbd>R</kbd> random, <kbd>C</kbd> clear
+- **Share link** — encodes your current grid, rule, and wrap setting into a URL hash so any configuration becomes a shareable link
 - **RLE import / export** — paste any pattern from [conwaylife.com/patterns](https://conwaylife.com/patterns/) (or any Life database) using the standard RLE format, and export your own creations the same way
 
 ## Rules

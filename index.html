@@ -26,6 +26,7 @@
   .row { display: flex; align-items: center; gap: 8px; }
   label { font-size: 14px; }
   input[type="range"] { width: 160px; vertical-align: middle; }
+  input[type="checkbox"] { accent-color: #00ff88; width: 16px; height: 16px; }
   .num { display: inline-block; min-width: 32px; text-align: right; color: #ccc; font-variant-numeric: tabular-nums; }
   button {
     background: #d0d0d0;
@@ -49,13 +50,43 @@
   }
   #generation { color: #00ff88; font-weight: bold; font-size: 16px; font-variant-numeric: tabular-nums; }
   #population { color: #ffaa44; font-weight: bold; font-size: 14px; font-variant-numeric: tabular-nums; }
-  canvas {
+  canvas#canvas {
     display: block;
     background: #0d0d0d;
     border: 1px solid #444;
     margin: 8px auto 0;
     cursor: crosshair;
     touch-action: none;
+  }
+  .chart-wrap {
+    max-width: 700px;
+    margin: 12px auto 0;
+    position: relative;
+  }
+  canvas#chart {
+    display: block;
+    background: #0d0d0d;
+    border: 1px solid #333;
+    border-radius: 3px;
+    width: 100%;
+  }
+  .chart-label {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    font-size: 11px;
+    color: #888;
+    pointer-events: none;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  kbd {
+    background: #444;
+    border: 1px solid #555;
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
   }
   .credits { text-align: center; font-size: 13px; color: #aaa; margin-top: 20px; line-height: 1.6; }
   .credits a { color: #00ff88; text-decoration: none; }
@@ -124,10 +155,29 @@
       <input type="range" id="speed" min="20" max="1000" value="100">
       <span class="num" id="speedVal">100</span>
     </div>
-    <button id="start">Start</button>
-    <button id="stop">Stop</button>
+    <button id="start" title="Start (space)">Start</button>
+    <button id="stop" title="Stop (space)">Stop</button>
+    <button id="stepBtn" title="Single step (.)">Step</button>
     <button id="init">Initialize</button>
     <button id="random">Random</button>
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <label for="rule">Rule:</label>
+      <select id="rule">
+        <option>Life (B3/S23)</option>
+        <option>HighLife (B36/S23)</option>
+        <option>Day &amp; Night (B3678/S34678)</option>
+        <option>Seeds (B2/S)</option>
+        <option>Maze (B3/S12345)</option>
+        <option>2x2 (B36/S125)</option>
+        <option>Replicator (B1357/S1357)</option>
+        <option>Diamoeba (B35678/S5678)</option>
+      </select>
+    </div>
+    <label class="row"><input type="checkbox" id="wrap"> Wrap edges (toroidal)</label>
+    <label class="row"><input type="checkbox" id="autostop" checked> Auto-stop on cycle</label>
   </div>
 
   <div class="controls">
@@ -155,10 +205,16 @@
 
   <canvas id="canvas"></canvas>
 
+  <div class="chart-wrap">
+    <canvas id="chart" width="700" height="80"></canvas>
+    <span class="chart-label">Population over time</span>
+  </div>
+
   <p class="credits">
-    Click or drag to paint. New cells glow bright; survivors warm from green to red with age. Source: <a href="https://github.com/sizyph/game-of-life">github.com/sizyph/game-of-life</a><br>
-    Life is Turing-complete — see the <a href="https://www.conwaylife.com/wiki/OTCA_metapixel">OTCA metapixel</a> (Life inside Life)
-    and <a href="https://golly.sourceforge.io/">Golly</a> (a hashlife simulator that can actually run it).
+    Click or drag to paint. New cells glow bright; survivors warm from green to red with age.<br>
+    Keyboard: <kbd>Space</kbd> start/stop · <kbd>.</kbd> single step · <kbd>R</kbd> random · <kbd>C</kbd> clear<br>
+    Source: <a href="https://github.com/sizyph/game-of-life">github.com/sizyph/game-of-life</a> · Life is Turing-complete — see the
+    <a href="https://www.conwaylife.com/wiki/OTCA_metapixel">OTCA metapixel</a> and <a href="https://golly.sourceforge.io/">Golly</a>.
   </p>
 </div>
 
@@ -167,7 +223,7 @@
   <div class="hint">
     Paste RLE from <a href="https://conwaylife.com/patterns/" target="_blank" rel="noopener">conwaylife.com/patterns</a> or any Life database. Comment lines (<code>#…</code>) are ignored.
   </div>
-  <textarea id="rleInput" placeholder="x = 3, y = 3, rule = B3/S23&#10;bob$2bo$3o!"></textarea>
+  <textarea id="rleInput" placeholder="x = 3, y = 3, rule = B3/S23&#10;bo$2bo$3o!"></textarea>
   <div class="dialog-buttons">
     <button id="cancelImport">Cancel</button>
     <button id="confirmImport">Import</button>
@@ -189,12 +245,35 @@ const PATTERNS = {
   "Gosper glider gun": [[0,24],[1,22],[1,24],[2,12],[2,13],[2,20],[2,21],[2,34],[2,35],[3,11],[3,15],[3,20],[3,21],[3,34],[3,35],[4,0],[4,1],[4,10],[4,16],[4,20],[4,21],[5,0],[5,1],[5,10],[5,14],[5,16],[5,17],[5,22],[5,24],[6,10],[6,16],[6,24],[7,11],[7,15],[8,12],[8,13]]
 };
 
+const RULES = {
+  "Life (B3/S23)":                   { B: [3],           S: [2,3] },
+  "HighLife (B36/S23)":              { B: [3,6],         S: [2,3] },
+  "Day & Night (B3678/S34678)":      { B: [3,6,7,8],     S: [3,4,6,7,8] },
+  "Seeds (B2/S)":                    { B: [2],           S: [] },
+  "Maze (B3/S12345)":                { B: [3],           S: [1,2,3,4,5] },
+  "2x2 (B36/S125)":                  { B: [3,6],         S: [1,2,5] },
+  "Replicator (B1357/S1357)":        { B: [1,3,5,7],     S: [1,3,5,7] },
+  "Diamoeba (B35678/S5678)":         { B: [3,5,6,7,8],   S: [5,6,7,8] },
+};
+
+function rulesetMasks(name) {
+  const r = RULES[name] || RULES["Life (B3/S23)"];
+  let bMask = 0, sMask = 0;
+  for (const n of r.B) bMask |= (1 << n);
+  for (const n of r.S) sMask |= (1 << n);
+  return { bMask, sMask };
+}
+
 const MAX_SIZE = 100;
 const DECAY_MAX = 8;
 const AGE_PEAK = 30;
+const HASH_HISTORY = 32;
+const POP_HISTORY_MAX = 400;
 
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
+const chartCanvas = document.getElementById('chart');
+const chartCtx = chartCanvas.getContext('2d');
 const sizeSlider = document.getElementById('size');
 const sizeVal = document.getElementById('sizeVal');
 const speedSlider = document.getElementById('speed');
@@ -203,6 +282,9 @@ const genLabel = document.getElementById('generation');
 const popLabel = document.getElementById('population');
 const toastEl = document.getElementById('toast');
 const importDialog = document.getElementById('importDialog');
+const ruleSelect = document.getElementById('rule');
+const wrapCheckbox = document.getElementById('wrap');
+const autostopCheckbox = document.getElementById('autostop');
 
 let gridSize = 30;
 let cellSize = 20;
@@ -211,6 +293,9 @@ let running = false;
 let generation = 0;
 let lastStepTime = 0;
 let speedMs = 100;
+let masks = rulesetMasks(ruleSelect.value);
+let popHistory = [];
+let hashRing = [];
 
 function makeGrid(n) { return new Uint8Array(n * n); }
 function idx(r, c) { return r * gridSize + c; }
@@ -272,24 +357,41 @@ function draw() {
   }
   ctx.stroke();
   popLabel.textContent = `Pop: ${pop}`;
+  return pop;
+}
+
+function hashGrid() {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < grid.length; i++) {
+    h ^= grid[i] > 0 ? 1 : 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
 }
 
 function step() {
+  const { bMask, sMask } = masks;
+  const wrap = wrapCheckbox.checked;
   for (let r = 0; r < gridSize; r++) {
     for (let c = 0; c < gridSize; c++) {
       let n = 0;
       for (let dr = -1; dr <= 1; dr++) {
         for (let dc = -1; dc <= 1; dc++) {
           if (dr === 0 && dc === 0) continue;
-          const nr = r + dr, nc = c + dc;
-          if (nr >= 0 && nr < gridSize && nc >= 0 && nc < gridSize) {
-            if (grid[idx(nr, nc)] > 0) n++;
+          let nr = r + dr, nc = c + dc;
+          if (wrap) {
+            if (nr < 0) nr += gridSize; else if (nr >= gridSize) nr -= gridSize;
+            if (nc < 0) nc += gridSize; else if (nc >= gridSize) nc -= gridSize;
+          } else if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) {
+            continue;
           }
+          if (grid[idx(nr, nc)] > 0) n++;
         }
       }
       const age = grid[idx(r, c)];
       const alive = age > 0;
-      const survives = alive ? (n === 2 || n === 3) : (n === 3);
+      const mask = alive ? sMask : bMask;
+      const survives = (mask & (1 << n)) !== 0;
       if (survives) {
         nextGrid[idx(r, c)] = alive ? Math.min(age + 1, 255) : 1;
       } else {
@@ -313,14 +415,63 @@ function step() {
   genLabel.textContent = `Gen: ${generation}`;
 }
 
+function drawChart() {
+  const w = chartCanvas.width;
+  const h = chartCanvas.height;
+  chartCtx.fillStyle = '#0d0d0d';
+  chartCtx.fillRect(0, 0, w, h);
+  if (popHistory.length < 2) return;
+  const maxPop = Math.max(1, ...popHistory);
+  chartCtx.strokeStyle = '#00ff88';
+  chartCtx.lineWidth = 1.5;
+  chartCtx.beginPath();
+  for (let i = 0; i < popHistory.length; i++) {
+    const x = (i / (POP_HISTORY_MAX - 1)) * w;
+    const y = h - 4 - (popHistory[i] / maxPop) * (h - 10);
+    if (i === 0) chartCtx.moveTo(x, y);
+    else chartCtx.lineTo(x, y);
+  }
+  chartCtx.stroke();
+  chartCtx.fillStyle = '#888';
+  chartCtx.font = '10px ui-monospace, Menlo, monospace';
+  chartCtx.textAlign = 'right';
+  chartCtx.fillText(`max ${maxPop}`, w - 6, 14);
+}
+
+function recordStep(pop) {
+  popHistory.push(pop);
+  if (popHistory.length > POP_HISTORY_MAX) popHistory.shift();
+  drawChart();
+  if (!autostopCheckbox.checked) return false;
+  if (pop === 0) {
+    running = false;
+    showToast('Extinction — auto-stopped');
+    hashRing = [];
+    return true;
+  }
+  const h = hashGrid();
+  const matchIdx = hashRing.indexOf(h);
+  if (matchIdx >= 0) {
+    const period = hashRing.length - matchIdx;
+    running = false;
+    showToast(period === 1 ? 'Stable — auto-stopped' : `Period-${period} cycle — auto-stopped`);
+    hashRing = [];
+    return true;
+  }
+  hashRing.push(h);
+  if (hashRing.length > HASH_HISTORY) hashRing.shift();
+  return false;
+}
+
 function loop(t) {
   if (!running) return;
   if (t - lastStepTime >= speedMs) {
     step();
-    draw();
+    const pop = draw();
+    recordStep(pop);
     lastStepTime = t;
   }
-  requestAnimationFrame(loop);
+  if (running) requestAnimationFrame(loop);
 }
 
 let painting = false;
@@ -342,6 +493,7 @@ canvas.addEventListener('mousedown', e => {
   if (paintValue === 0) decay[idx(r, c)] = 0;
   painting = true;
   draw();
+  hashRing = [];
 });
 canvas.addEventListener('mousemove', e => {
   if (!painting || running) return;
@@ -353,25 +505,37 @@ canvas.addEventListener('mousemove', e => {
 });
 window.addEventListener('mouseup', () => { painting = false; });
 
-function resetCounters() {
+function resetSimulation() {
   generation = 0;
   genLabel.textContent = 'Gen: 0';
+  popHistory = [];
+  hashRing = [];
+  drawChart();
 }
 
-document.getElementById('start').onclick = () => {
+function startSim() {
   if (!running) {
     running = true;
     lastStepTime = 0;
     requestAnimationFrame(loop);
   }
+}
+function stopSim() { running = false; }
+
+document.getElementById('start').onclick = startSim;
+document.getElementById('stop').onclick = stopSim;
+document.getElementById('stepBtn').onclick = () => {
+  if (running) return;
+  step();
+  const pop = draw();
+  recordStep(pop);
 };
-document.getElementById('stop').onclick = () => { running = false; };
 document.getElementById('init').onclick = () => {
   running = false;
   grid = makeGrid(gridSize);
   nextGrid = makeGrid(gridSize);
   decay = makeGrid(gridSize);
-  resetCounters();
+  resetSimulation();
   draw();
 };
 document.getElementById('random').onclick = () => {
@@ -380,9 +544,21 @@ document.getElementById('random').onclick = () => {
     grid[i] = Math.random() < 0.25 ? 1 : 0;
     decay[i] = 0;
   }
-  resetCounters();
+  resetSimulation();
   draw();
 };
+
+ruleSelect.addEventListener('change', () => {
+  masks = rulesetMasks(ruleSelect.value);
+  hashRing = [];
+  showToast(`Rule: ${ruleSelect.value}`);
+});
+wrapCheckbox.addEventListener('change', () => {
+  hashRing = [];
+});
+autostopCheckbox.addEventListener('change', () => {
+  hashRing = [];
+});
 
 function placePatternCells(cells, rows, cols) {
   const needed = Math.max(rows, cols) + 4;
@@ -406,7 +582,7 @@ function placePatternCells(cells, rows, cols) {
       clipped = true;
     }
   }
-  resetCounters();
+  resetSimulation();
   draw();
   if (clipped) showToast(`Pattern larger than ${MAX_SIZE}×${MAX_SIZE} — edges clipped`);
 }
@@ -428,13 +604,28 @@ sizeSlider.addEventListener('input', e => {
   grid = makeGrid(gridSize);
   nextGrid = makeGrid(gridSize);
   decay = makeGrid(gridSize);
-  resetCounters();
+  resetSimulation();
   resizeCanvas();
   draw();
 });
 speedSlider.addEventListener('input', e => {
   speedMs = parseInt(e.target.value, 10);
   speedVal.textContent = speedMs;
+});
+
+// ---- Keyboard shortcuts ----
+window.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea, select')) return;
+  if (e.key === ' ') {
+    e.preventDefault();
+    running ? stopSim() : startSim();
+  } else if (e.key === '.') {
+    document.getElementById('stepBtn').click();
+  } else if (e.key === 'r' || e.key === 'R') {
+    document.getElementById('random').click();
+  } else if (e.key === 'c' || e.key === 'C') {
+    document.getElementById('init').click();
+  }
 });
 
 // ---- RLE encode/decode ----
@@ -477,7 +668,8 @@ function gridToRLE() {
     rows.push(row);
   }
   let body = rows.join('$').replace(/\${2,}/g, m => m.length + '$');
-  return `x = ${w}, y = ${h}, rule = B3/S23\n${body}!`;
+  const ruleStr = ruleSelect.value.match(/B[\d]*\/S[\d]*/)?.[0] || 'B3/S23';
+  return `x = ${w}, y = ${h}, rule = ${ruleStr}\n${body}!`;
 }
 
 function parseRLE(text) {
@@ -549,6 +741,8 @@ document.getElementById('shareBtn').onclick = () => {
   const params = new URLSearchParams();
   params.set('s', gridSize.toString());
   params.set('p', rle);
+  if (wrapCheckbox.checked) params.set('w', '1');
+  if (ruleSelect.value !== 'Life (B3/S23)') params.set('r', ruleSelect.value);
   const url = `${location.origin}${location.pathname}#${params.toString()}`;
   history.replaceState(null, '', url);
   copyToClipboard(url).then(() => showToast('Share link copied to clipboard'));
@@ -589,6 +783,12 @@ function loadFromHash() {
       sizeVal.textContent = s;
       resizeCanvas();
     }
+    if (params.get('w') === '1') wrapCheckbox.checked = true;
+    const rname = params.get('r');
+    if (rname && RULES[rname]) {
+      ruleSelect.value = rname;
+      masks = rulesetMasks(rname);
+    }
     const p = params.get('p');
     if (p) {
       const { width, height, cells } = parseRLE(p);
@@ -604,6 +804,7 @@ nextGrid = makeGrid(gridSize);
 decay = makeGrid(gridSize);
 resizeCanvas();
 draw();
+drawChart();
 loadFromHash();
 </script>
 </body>
